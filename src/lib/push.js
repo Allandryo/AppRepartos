@@ -13,6 +13,12 @@ function ensureVapidConfigured() {
     return false;
   }
 
+  if (subject.endsWith('.local')) {
+    console.warn(
+      'VAPID_SUBJECT usa un dominio .local; algunos servicios push (p. ej. Apple/iOS) pueden rechazarlo en producción.'
+    );
+  }
+
   webpush.setVapidDetails(subject, publicKey, privateKey);
   vapidConfigured = true;
   return true;
@@ -61,7 +67,7 @@ export async function notifyNewEnvioToCouriers({ envioId, esUrgente = false }) {
     const { data: couriers, error: courierError } = await admin
       .from('profiles')
       .select('id')
-      .eq('rol', 'repartidor')
+      .in('rol', ['repartidor', 'admin'])
       .eq('activo', true);
 
     if (courierError || !couriers || couriers.length === 0) {
@@ -85,6 +91,7 @@ export async function notifyNewEnvioToCouriers({ envioId, esUrgente = false }) {
         ? 'Tienes un envío urgente listo para recoger.'
         : 'Hay un envío listo para recoger en la cola.',
       envioId,
+      esUrgente: Boolean(esUrgente),
     });
 
     const results = await Promise.allSettled(
@@ -101,6 +108,13 @@ export async function notifyNewEnvioToCouriers({ envioId, esUrgente = false }) {
         const statusCode = result.reason?.statusCode;
         if (statusCode === 404 || statusCode === 410) {
           expiredIds.push(subscriptions[index].id);
+        } else {
+          console.error('Error enviando Web Push:', {
+            statusCode,
+            message: result.reason?.message,
+            body: result.reason?.body,
+            endpoint: subscriptions[index]?.endpoint?.slice(0, 60),
+          });
         }
       }
     });

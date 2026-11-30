@@ -68,6 +68,23 @@
   min-height: 44px;
 }
 
+.linkBtn {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  color: var(--brand-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.linkBtn:hover {
+  color: var(--brand-primary-hover);
+}
+
 .footerNote {
   font-size: 0.82rem;
   color: var(--text-muted);

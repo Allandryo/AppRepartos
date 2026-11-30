@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 
-const PUBLIC_PATHS = ['/login', '/api/health', '/manifest.json', '/sw.js'];
+const PUBLIC_PATHS = [
+  '/login',
+  '/reset-password',
+  '/auth/callback',
+  '/api/health',
+  '/manifest.json',
+  '/sw.js',
+];
 
 function isPublicPath(pathname) {
   if (PUBLIC_PATHS.includes(pathname)) return true;

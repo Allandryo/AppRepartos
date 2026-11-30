@@ -3,7 +3,7 @@ import { requireApiAuth } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(request) {
-  const { profile, errorResponse } = await requireApiAuth(['repartidor', 'admin']);
+  const { profile, errorResponse } = await requireApiAuth();
   if (errorResponse) return errorResponse;
 
   let body;

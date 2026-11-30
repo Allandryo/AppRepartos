@@ -23,17 +23,6 @@ const STATUS_LABELS = {
   cancelado: 'Cancelado',
 };
 
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
 function mapsUrl(address) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || '')}`;
 }
@@ -54,10 +43,7 @@ export default function BoardClient({ profile }) {
   // Teléfono del repartidor (para clínicas y laboratorios)
   const [courierPhone, setCourierPhone] = useState(null);
 
-  // Estado Web Push + iOS + Audio (para repartidor y admin)
-  const [isIosNeedsInstall, setIsIosNeedsInstall] = useState(false);
-  const [pushState, setPushState] = useState('checking'); // 'unsupported' | 'needs_ios_install' | 'default' | 'granted' | 'denied'
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  // Audio en tiempo real sincronizado con el menú de AppShell
   const soundEnabledRef = useRef(false);
 
   // Modales
@@ -137,59 +123,32 @@ export default function BoardClient({ profile }) {
       .catch(() => {});
   }, [profile.rol]);
 
-  // Registrar Service Worker y detectar iOS / Web Push
-  const syncSubscriptionToServer = useCallback(async (subscription) => {
-    if (!subscription) return;
-    const jsonSub = subscription.toJSON();
-    await fetch('/api/push/subscriptions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        endpoint: jsonSub.endpoint,
-        keys: jsonSub.keys,
-        userAgent: navigator.userAgent,
-      }),
-    }).catch(() => {});
-  }, []);
-
+  // Sincronizar preferencia de sonido con AppShell y desbloquear AudioContext en el primer gesto
   useEffect(() => {
-    if (!isCourierOrAdmin || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
 
     const savedSound = window.localStorage.getItem('repartos_sound_enabled') === '1';
-    setSoundEnabled(savedSound);
     soundEnabledRef.current = savedSound;
 
-    const ua = window.navigator.userAgent || '';
-    const isIos = /iPad|iPhone|iPod/.test(ua);
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      window.navigator.standalone === true;
+    const handleSoundSync = (event) => {
+      if (typeof event?.detail?.enabled === 'boolean') {
+        soundEnabledRef.current = event.detail.enabled;
+      }
+    };
 
-    if (isIos && !isStandalone) {
-      setIsIosNeedsInstall(true);
-      setPushState('needs_ios_install');
-    } else if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-      setPushState('unsupported');
-    } else {
-      navigator.serviceWorker
-        .register('/sw.js')
-        .then(async (reg) => {
-          const perm = Notification.permission;
-          if (perm === 'granted') {
-            setPushState('granted');
-            const existing = await reg.pushManager.getSubscription();
-            if (existing) {
-              await syncSubscriptionToServer(existing);
-            }
-          } else if (perm === 'denied') {
-            setPushState('denied');
-          } else {
-            setPushState('default');
-          }
-        })
-        .catch(() => setPushState('unsupported'));
-    }
-  }, [isCourierOrAdmin, syncSubscriptionToServer]);
+    const handleFirstGesture = () => {
+      if (soundEnabledRef.current) {
+        unlockAudio();
+      }
+    };
+
+    window.addEventListener('repartos:sound-changed', handleSoundSync);
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('repartos:sound-changed', handleSoundSync);
+      window.removeEventListener('pointerdown', handleFirstGesture);
+    };
+  }, []);
 
   // Suscripción Supabase Realtime + resincronización visibilitychange / online
   useEffect(() => {
@@ -270,61 +229,6 @@ export default function BoardClient({ profile }) {
     const params = new URLSearchParams(searchParams.toString());
     params.set('estado', nextEstado);
     router.replace(`/?${params.toString()}`, { scroll: false });
-  }
-
-  async function handleEnablePush() {
-    setFeedback(null);
-    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    if (!vapidPublicKey) {
-      setFeedback({
-        type: 'warning',
-        text: 'Falta configurar NEXT_PUBLIC_VAPID_PUBLIC_KEY en el servidor.',
-      });
-      return;
-    }
-
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        setPushState(permission === 'denied' ? 'denied' : 'default');
-        setFeedback({
-          type: 'warning',
-          text: 'Permiso de notificaciones no concedido. Puedes activarlo en los ajustes del navegador.',
-        });
-        return;
-      }
-
-      const reg = await navigator.serviceWorker.ready;
-      let subscription = await reg.pushManager.getSubscription();
-      if (!subscription) {
-        subscription = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-        });
-      }
-
-      await syncSubscriptionToServer(subscription);
-      setPushState('granted');
-      setFeedback({ type: 'info', text: 'Notificaciones Web Push activadas en este dispositivo.' });
-    } catch {
-      setFeedback({
-        type: 'error',
-        text: 'No se pudo suscribir este dispositivo a notificaciones push.',
-      });
-    }
-  }
-
-  async function handleToggleSound() {
-    const next = !soundEnabled;
-    if (next) {
-      await unlockAudio();
-      await playNewOrderChime();
-    }
-    setSoundEnabled(next);
-    soundEnabledRef.current = next;
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('repartos_sound_enabled', next ? '1' : '0');
-    }
   }
 
   function openCreateModal() {
@@ -560,8 +464,12 @@ export default function BoardClient({ profile }) {
     return `${count} ${count === 1 ? 'envío' : 'envíos'}`;
   }, [envios.length]);
 
+  const handleSoundChange = useCallback((enabled) => {
+    soundEnabledRef.current = enabled;
+  }, []);
+
   return (
-    <AppShell profile={profile} onOnlineChange={setIsOnline}>
+    <AppShell profile={profile} onOnlineChange={setIsOnline} onSoundChange={handleSoundChange}>
       <div className={styles.container}>
         <div className={styles.topBar}>
           <div className={styles.titleGroup}>
@@ -591,17 +499,6 @@ export default function BoardClient({ profile }) {
                 </button>
               ))}
 
-            {isCourierOrAdmin && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleToggleSound}
-                aria-pressed={soundEnabled}
-              >
-                {soundEnabled ? 'Sonido activado' : 'Activar alerta sonora'}
-              </button>
-            )}
-
             {canCreate && (
               <button
                 type="button"
@@ -614,39 +511,6 @@ export default function BoardClient({ profile }) {
             )}
           </div>
         </div>
-
-        {/* Banner iOS 16.4+ / Web Push para repartidor y admin */}
-        {isCourierOrAdmin && isIosNeedsInstall && (
-          <div className="alert alert-info" role="region" aria-label="Instalación en iOS">
-            <strong>Instala la app en tu iPhone/iPad:</strong> en iOS 16.4+, pulsa el botón{' '}
-            <em>Compartir</em> en Safari y elige <strong>“Añadir a pantalla de inicio”</strong>{' '}
-            para poder recibir notificaciones Web Push de nuevos avisos.
-          </div>
-        )}
-
-        {isCourierOrAdmin && !isIosNeedsInstall && pushState === 'default' && (
-          <div className={styles.utilityBanner}>
-            <div className={styles.utilityText}>
-              <strong>Notificaciones en el móvil</strong>
-              <span>Activa los avisos Web Push para enterarte al instante de nuevas recogidas.</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleEnablePush}
-              disabled={!isOnline}
-            >
-              Activar notificaciones
-            </button>
-          </div>
-        )}
-
-        {isCourierOrAdmin && pushState === 'denied' && (
-          <div className="alert alert-warning" role="status">
-            Las notificaciones están bloqueadas en este navegador. Habilítalas en los permisos del
-            sitio si deseas recibir avisos en segundo plano.
-          </div>
-        )}
 
         {feedback && (
           <div

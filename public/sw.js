@@ -1,4 +1,4 @@
-const CACHE_NAME = 'repartos-shell-v1';
+const CACHE_NAME = 'repartos-shell-v2';
 const STATIC_ASSETS = ['/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -62,6 +62,8 @@ self.addEventListener('push', (event) => {
       badge: '/icons/icon-192.png',
       tag: payload.envioId ? `envio-${payload.envioId}` : 'envio-nuevo',
       renotify: true,
+      vibrate: payload.esUrgente ? [300, 100, 300, 100, 300] : [200, 100, 200],
+      requireInteraction: Boolean(payload.esUrgente),
       data: { url: targetUrl },
     })
   );
