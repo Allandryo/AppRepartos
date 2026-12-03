@@ -1,3 +1,4 @@
+import { cantidadValida } from '@/lib/protesis';
 import { NextResponse } from 'next/server';
 import { requireApiAuth, sanitizeEnvioForRole } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -14,6 +15,7 @@ const BASE_ENVIO_COLUMNS = [
   'created_by',
   'repartidor_id',
   'descripcion_protesis',
+  'cantidad_protesis',
   'estado',
   'es_urgente',
   'motivo_cancelacion',
@@ -36,7 +38,7 @@ export async function GET(request) {
   const includeCounterparts = searchParams.get('includeCounterparts') === '1';
 
   const selectColumns =
-    profile.rol === 'laboratorio'
+    profile.rol === 'clinica'
       ? BASE_ENVIO_COLUMNS.join(', ')
       : [...BASE_ENVIO_COLUMNS, 'tarifa_aplicada'].join(', ');
 
@@ -95,7 +97,10 @@ export async function GET(request) {
         .eq('tipo', 'clinica')
         .eq('activo', true)
         .order('nombre', { ascending: true });
-      counterparts = { clinicas: clinicas || [] };
+      const { data: laboratorio, error: tarifaError } = await admin.from('entidades')
+        .select('tarifa_por_protesis').eq('id', profile.entidad_id).single();
+      if (tarifaError) return NextResponse.json({ error: 'Error al consultar la tarifa del laboratorio.' }, { status: 500 });
+      counterparts = { clinicas: clinicas || [], tarifaPropia: laboratorio.tarifa_por_protesis };
     } else if (profile.rol === 'clinica') {
       const { data: labs } = await admin
         .from('entidades')
@@ -107,7 +112,7 @@ export async function GET(request) {
     } else if (profile.rol === 'admin') {
       const { data: ents } = await admin
         .from('entidades')
-        .select('id, nombre, tipo, direccion, telefono')
+        .select('id, nombre, tipo, direccion, telefono, tarifa_por_protesis')
         .eq('activo', true)
         .order('nombre', { ascending: true });
       counterparts = {
@@ -136,6 +141,10 @@ export async function POST(request) {
 
   const descripcion =
     typeof body.descripcion_protesis === 'string' ? body.descripcion_protesis.trim() : '';
+  const cantidad = body.cantidad_protesis === undefined ? 1 : body.cantidad_protesis;
+  if (!cantidadValida(cantidad)) {
+    return NextResponse.json({ error: 'Selecciona entre 1 y 10 prótesis.' }, { status: 400 });
+  }
   const esUrgente = Boolean(body.es_urgente);
 
   if (!descripcion) {
@@ -231,7 +240,7 @@ export async function POST(request) {
   }
 
   const selectColumns =
-    profile.rol === 'laboratorio'
+    profile.rol === 'clinica'
       ? BASE_ENVIO_COLUMNS.join(', ')
       : [...BASE_ENVIO_COLUMNS, 'tarifa_aplicada'].join(', ');
 
@@ -243,6 +252,7 @@ export async function POST(request) {
       sentido,
       created_by: profile.id,
       descripcion_protesis: descripcion,
+      cantidad_protesis: cantidad,
       estado: 'listo',
       es_urgente: esUrgente,
     })

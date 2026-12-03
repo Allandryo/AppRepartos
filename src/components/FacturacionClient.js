@@ -20,7 +20,7 @@ export default function FacturacionClient({ profile }) {
 
   const [mes, setMes] = useState(searchParams.get('mes') || getCurrentMadridYearMonth());
   const [page, setPage] = useState(Math.max(1, Number(searchParams.get('page') || 1)));
-  const [clinicaId, setClinicaId] = useState(searchParams.get('clinicaId') || '');
+  const [laboratorioId, setLaboratorioId] = useState(searchParams.get('laboratorioId') || '');
   const [estado, setEstado] = useState(searchParams.get('estado') || '');
 
   const [data, setData] = useState(null);
@@ -40,7 +40,7 @@ export default function FacturacionClient({ profile }) {
       const params = new URLSearchParams();
       params.set('mes', next.mes);
       params.set('page', String(next.page));
-      if (next.clinicaId) params.set('clinicaId', next.clinicaId);
+      if (next.laboratorioId) params.set('laboratorioId', next.laboratorioId);
       if (next.estado) params.set('estado', next.estado);
       router.replace(`/facturacion?${params.toString()}`, { scroll: false });
     },
@@ -54,7 +54,7 @@ export default function FacturacionClient({ profile }) {
         mes,
         page: String(page),
       });
-      if (clinicaId) qs.set('clinicaId', clinicaId);
+      if (laboratorioId) qs.set('laboratorioId', laboratorioId);
       if (estado) qs.set('estado', estado);
 
       const res = await fetch(`/api/facturacion?${qs.toString()}`, { cache: 'no-store' });
@@ -69,7 +69,7 @@ export default function FacturacionClient({ profile }) {
     } finally {
       setLoading(false);
     }
-  }, [mes, page, clinicaId, estado]);
+  }, [mes, page, laboratorioId, estado]);
 
   useEffect(() => {
     loadBilling();
@@ -117,17 +117,17 @@ export default function FacturacionClient({ profile }) {
     }
   }
 
-  const isLab = profile.rol === 'laboratorio';
-  const showClinicaFilter = profile.rol === 'admin' || profile.rol === 'repartidor';
+  const isClinica = profile.rol === 'clinica';
+  const showLaboratorioFilter = profile.rol === 'admin' || profile.rol === 'repartidor';
 
   return (
     <AppShell profile={profile} onOnlineChange={setIsOnline}>
       <div className={styles.container}>
         <div className={styles.topBar}>
           <div>
-            <h1>{isLab ? 'Historial de envíos' : 'Facturación e historial'}</h1>
+            <h1>{isClinica ? 'Historial de envíos' : 'Facturación e historial'}</h1>
             <p className={styles.subtitle}>
-              {isLab
+              {isClinica
                 ? 'Registro mensual de trabajos enviados y recibidos (sin importes).'
                 : `Cómputo mensual en zona horaria Europe/Madrid (${data?.mesLabel || mes}).`}
             </p>
@@ -149,30 +149,30 @@ export default function FacturacionClient({ profile }) {
                   if (!nextMes) return;
                   setMes(nextMes);
                   setPage(1);
-                  syncQuery({ mes: nextMes, page: 1, clinicaId, estado });
+                  syncQuery({ mes: nextMes, page: 1, laboratorioId, estado });
                 }}
               />
             </div>
 
-            {showClinicaFilter && (
+            {showLaboratorioFilter && (
               <div className="field">
-                <label htmlFor="filter-clinica" className="field-label">
-                  Clínica
+                <label htmlFor="filter-laboratorio" className="field-label">
+                  Laboratorio
                 </label>
                 <select
-                  id="filter-clinica"
-                  name="clinicaId"
+                  id="filter-laboratorio"
+                  name="laboratorioId"
                   className="field-select"
-                  value={clinicaId}
+                  value={laboratorioId}
                   onChange={(e) => {
-                    const nextClinica = e.target.value;
-                    setClinicaId(nextClinica);
+                    const nextLaboratorio = e.target.value;
+                    setLaboratorioId(nextLaboratorio);
                     setPage(1);
-                    syncQuery({ mes, page: 1, clinicaId: nextClinica, estado });
+                    syncQuery({ mes, page: 1, laboratorioId: nextLaboratorio, estado });
                   }}
                 >
-                  <option value="">Todas las clínicas</option>
-                  {(data?.clinicasFiltro || []).map((c) => (
+                  <option value="">Todos los laboratorios</option>
+                  {(data?.laboratoriosFiltro || []).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.nombre}
                     </option>
@@ -194,7 +194,7 @@ export default function FacturacionClient({ profile }) {
                   const nextEstado = e.target.value;
                   setEstado(nextEstado);
                   setPage(1);
-                  syncQuery({ mes, page: 1, clinicaId, estado: nextEstado });
+                  syncQuery({ mes, page: 1, laboratorioId, estado: nextEstado });
                 }}
               >
                 <option value="">Todos los estados</option>
@@ -223,7 +223,7 @@ export default function FacturacionClient({ profile }) {
           </p>
         ) : (
           <>
-            {!isLab && data?.resumen && (
+            {!isClinica && data?.resumen && (
               <>
                 <section className={styles.kpiGrid} aria-label="Totales del mes">
                   <div className={styles.kpiCard}>
@@ -238,7 +238,7 @@ export default function FacturacionClient({ profile }) {
                       {formatEuro(data.resumen.totalImporteMes)}
                     </span>
                   </div>
-                  {profile.rol === 'clinica' &&
+                  {profile.rol === 'laboratorio' &&
                     data.resumen.totalHistoricoEntregados !== null && (
                       <div className={styles.kpiCard}>
                         <span className={styles.kpiLabel}>Histórico total de viajes</span>
@@ -249,27 +249,27 @@ export default function FacturacionClient({ profile }) {
                     )}
                 </section>
 
-                <section className={styles.section} aria-labelledby="resumen-clinicas-heading">
-                  <h2 id="resumen-clinicas-heading">Liquidación mensual por clínica</h2>
+                <section className={styles.section} aria-labelledby="resumen-laboratorios-heading">
+                  <h2 id="resumen-laboratorios-heading">Liquidación mensual por laboratorio</h2>
                   <div className={styles.tableWrap}>
                     <table className={styles.table}>
                       <thead>
                         <tr>
-                          <th>Clínica</th>
+                          <th>Laboratorio</th>
                           <th>Viajes entregados</th>
                           <th>Total a facturar</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {data.resumen.porClinica.length === 0 ? (
+                        {data.resumen.porLaboratorio.length === 0 ? (
                           <tr>
                             <td colSpan={3}>No hay viajes entregados en este mes.</td>
                           </tr>
                         ) : (
-                          data.resumen.porClinica.map((row) => (
-                            <tr key={row.clinica_id}>
-                              <td data-label="Clínica">
-                                <strong>{row.clinica_nombre}</strong>
+                          data.resumen.porLaboratorio.map((row) => (
+                            <tr key={row.laboratorio_id}>
+                              <td data-label="Laboratorio">
+                                <strong>{row.laboratorio_nombre}</strong>
                               </td>
                               <td data-label="Viajes entregados" className="tabular-nums">
                                 {row.viajes}
@@ -301,15 +301,16 @@ export default function FacturacionClient({ profile }) {
                       <th>Laboratorio</th>
                       <th>Clínica</th>
                       <th>Descripción</th>
+                      <th>Prótesis</th>
                       <th>Estado</th>
-                      {!isLab && <th>Tarifa</th>}
+                      {!isClinica && <th>Importe del envío</th>}
                       {profile.rol === 'admin' && <th>Acciones</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {!data?.historial?.items?.length ? (
                       <tr>
-                        <td colSpan={isLab ? 6 : profile.rol === 'admin' ? 8 : 7}>
+                        <td colSpan={isClinica ? 7 : profile.rol === 'admin' ? 9 : 8}>
                           No hay movimientos para los filtros seleccionados.
                         </td>
                       </tr>
@@ -325,13 +326,14 @@ export default function FacturacionClient({ profile }) {
                           <td data-label="Laboratorio">{item.laboratorio?.nombre || '—'}</td>
                           <td data-label="Clínica">{item.clinica?.nombre || '—'}</td>
                           <td data-label="Descripción">{item.descripcion_protesis}</td>
+                          <td data-label="Prótesis">{item.cantidad_protesis}</td>
                           <td data-label="Estado">
                             <span className={`badge badge-${item.estado}`}>
                               {STATUS_LABELS[item.estado] || item.estado}
                             </span>
                           </td>
-                          {!isLab && (
-                            <td data-label="Tarifa" className="tabular-nums">
+                          {!isClinica && (
+                            <td data-label="Importe del envío" className="tabular-nums">
                               {item.tarifa_aplicada !== null && item.tarifa_aplicada !== undefined
                                 ? formatEuro(item.tarifa_aplicada)
                                 : '—'}
@@ -383,7 +385,7 @@ export default function FacturacionClient({ profile }) {
                       onClick={() => {
                         const nextPage = Math.max(1, page - 1);
                         setPage(nextPage);
-                        syncQuery({ mes, page: nextPage, clinicaId, estado });
+                        syncQuery({ mes, page: nextPage, laboratorioId, estado });
                       }}
                     >
                       Anterior
@@ -395,7 +397,7 @@ export default function FacturacionClient({ profile }) {
                       onClick={() => {
                         const nextPage = Math.min(data.historial.totalPages, page + 1);
                         setPage(nextPage);
-                        syncQuery({ mes, page: nextPage, clinicaId, estado });
+                        syncQuery({ mes, page: nextPage, laboratorioId, estado });
                       }}
                     >
                       Siguiente
@@ -447,13 +449,13 @@ export default function FacturacionClient({ profile }) {
       <Modal
         open={Boolean(adjustingRow)}
         titleId="modal-hist-fee-title"
-        title="Corregir tarifa aplicada"
+        title="Corregir importe del envío"
         onClose={() => setAdjustingRow(null)}
       >
         <form onSubmit={handleAdjustFeeSubmit} className="field" style={{ gap: '14px' }}>
           <div className="field">
             <label htmlFor="hist-fee-value" className="field-label">
-              Nueva tarifa (EUR)
+              Nuevo importe total del envío (EUR)
             </label>
             <input
               id="hist-fee-value"

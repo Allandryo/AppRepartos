@@ -13,6 +13,7 @@ const HISTORY_BASE_COLUMNS = [
   'created_by',
   'repartidor_id',
   'descripcion_protesis',
+  'cantidad_protesis',
   'estado',
   'es_urgente',
   'motivo_cancelacion',
@@ -33,7 +34,7 @@ export async function GET(request) {
   const rawMes = searchParams.get('mes') || getCurrentMadridYearMonth();
   const rawPage = Number(searchParams.get('page') || 1);
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-  const filterClinicaId = searchParams.get('clinicaId') || '';
+  const filterLaboratorioId = searchParams.get('laboratorioId') || '';
   const filterEstado = searchParams.get('estado') || '';
 
   let range;
@@ -45,30 +46,20 @@ export async function GET(request) {
 
   const admin = createAdminClient();
 
-  // 1. Resumen mensual de facturación (nunca visible para laboratorio)
-  let resumenClinicas = [];
+  // 1. Resumen mensual de facturación (nunca visible para clínicas)
+  let resumenLaboratorios = [];
   let totalViajesMes = 0;
   let totalImporteMes = 0;
   let totalHistoricoEntregados = null;
   let auditLogs = [];
 
-  if (profile.rol !== 'laboratorio') {
-    let billingQuery = admin
-      .from('envios')
-      .select('id, clinica_id, tarifa_aplicada, clinica:clinica_id(id, nombre, activo)')
-      .eq('estado', 'entregado')
-      .gte('delivered_at', range.startUtc)
-      .lt('delivered_at', range.endUtc);
-
-    if (profile.rol === 'clinica') {
-      billingQuery = billingQuery.eq('clinica_id', profile.entidad_id);
-    } else if (profile.rol === 'repartidor') {
-      billingQuery = billingQuery.eq('repartidor_id', profile.id);
-    } else if (profile.rol === 'admin' && filterClinicaId) {
-      billingQuery = billingQuery.eq('clinica_id', filterClinicaId);
-    }
-
-    const { data: deliveredRows, error: billingErr } = await billingQuery;
+  if (profile.rol !== 'clinica') {
+    const { data: deliveredRows, error: billingErr } = await admin.rpc('resumen_envios_laboratorio', {
+      p_inicio: range.startUtc,
+      p_fin: range.endUtc,
+      p_laboratorio_id: profile.rol === 'laboratorio' ? profile.entidad_id : filterLaboratorioId || null,
+      p_repartidor_id: profile.rol === 'repartidor' ? profile.id : null,
+    });
     if (billingErr) {
       return NextResponse.json(
         { error: 'Error al calcular la facturación mensual.' },
@@ -76,21 +67,21 @@ export async function GET(request) {
       );
     }
 
-    const mapByClinica = new Map();
+    const mapByLaboratorio = new Map();
 
-    // Para admin, precargar clínicas activas aunque tengan 0 viajes este mes
-    if (profile.rol === 'admin' && !filterClinicaId) {
-      const { data: activeClinicas } = await admin
+    // Para admin, precargar laboratorios activos aunque tengan 0 viajes este mes
+    if (profile.rol === 'admin' && !filterLaboratorioId) {
+      const { data: activeLaboratorios } = await admin
         .from('entidades')
         .select('id, nombre, activo')
-        .eq('tipo', 'clinica')
+        .eq('tipo', 'laboratorio')
         .eq('activo', true)
         .order('nombre', { ascending: true });
 
-      for (const c of activeClinicas || []) {
-        mapByClinica.set(c.id, {
-          clinica_id: c.id,
-          clinica_nombre: c.nombre,
+      for (const c of activeLaboratorios || []) {
+        mapByLaboratorio.set(c.id, {
+          laboratorio_id: c.id,
+          laboratorio_nombre: c.nombre,
           viajes: 0,
           importe: 0,
         });
@@ -98,31 +89,23 @@ export async function GET(request) {
     }
 
     for (const row of deliveredRows || []) {
-      const fee = Number(row.tarifa_aplicada || 0);
-      totalViajesMes += 1;
-      totalImporteMes += fee;
-
-      const existing = mapByClinica.get(row.clinica_id) || {
-        clinica_id: row.clinica_id,
-        clinica_nombre: row.clinica?.nombre || 'Clínica',
-        viajes: 0,
-        importe: 0,
-      };
-      existing.viajes += 1;
-      existing.importe = Math.round((existing.importe + fee) * 100) / 100;
-      mapByClinica.set(row.clinica_id, existing);
+      const viajes = Number(row.viajes);
+      const importe = Number(row.importe);
+      totalViajesMes += viajes;
+      totalImporteMes += importe;
+      mapByLaboratorio.set(row.laboratorio_id, { ...row, viajes, importe });
     }
 
-    resumenClinicas = Array.from(mapByClinica.values()).sort((a, b) =>
-      a.clinica_nombre.localeCompare(b.clinica_nombre, 'es')
+    resumenLaboratorios = Array.from(mapByLaboratorio.values()).sort((a, b) =>
+      a.laboratorio_nombre.localeCompare(b.laboratorio_nombre, 'es')
     );
     totalImporteMes = Math.round(totalImporteMes * 100) / 100;
 
-    if (profile.rol === 'clinica') {
+    if (profile.rol === 'laboratorio') {
       const { count } = await admin
         .from('envios')
         .select('id', { count: 'exact', head: true })
-        .eq('clinica_id', profile.entidad_id)
+        .eq('laboratorio_id', profile.entidad_id)
         .eq('estado', 'entregado');
       totalHistoricoEntregados = count || 0;
     }
@@ -144,7 +127,7 @@ export async function GET(request) {
   const to = from + PAGE_SIZE - 1;
 
   const historyCols =
-    profile.rol === 'laboratorio'
+    profile.rol === 'clinica'
       ? HISTORY_BASE_COLUMNS.join(', ')
       : [...HISTORY_BASE_COLUMNS, 'tarifa_aplicada'].join(', ');
 
@@ -158,8 +141,8 @@ export async function GET(request) {
     historyQuery = historyQuery.eq('repartidor_id', profile.id);
   }
 
-  if (filterClinicaId && (profile.rol === 'admin' || profile.rol === 'repartidor')) {
-    historyQuery = historyQuery.eq('clinica_id', filterClinicaId);
+  if (filterLaboratorioId && (profile.rol === 'admin' || profile.rol === 'repartidor')) {
+    historyQuery = historyQuery.eq('laboratorio_id', filterLaboratorioId);
   }
   if (['listo', 'recogido', 'entregado', 'cancelado'].includes(filterEstado)) {
     historyQuery = historyQuery.eq('estado', filterEstado);
@@ -189,15 +172,15 @@ export async function GET(request) {
     sanitizeEnvioForRole(row, profile.rol)
   );
 
-  // Lista de clínicas para filtro en UI (admin / repartidor)
-  let clinicasFiltro = [];
+  // Lista de laboratorios para filtro en UI (admin / repartidor)
+  let laboratoriosFiltro = [];
   if (profile.rol === 'admin' || profile.rol === 'repartidor') {
-    const { data: clinicas } = await admin
+    const { data: laboratorios } = await admin
       .from('entidades')
       .select('id, nombre')
-      .eq('tipo', 'clinica')
+      .eq('tipo', 'laboratorio')
       .order('nombre', { ascending: true });
-    clinicasFiltro = clinicas || [];
+    laboratoriosFiltro = laboratorios || [];
   }
 
   return NextResponse.json({
@@ -205,13 +188,13 @@ export async function GET(request) {
     mesLabel: range.label,
     role: profile.rol,
     resumen:
-      profile.rol === 'laboratorio'
+      profile.rol === 'clinica'
         ? null
         : {
             totalViajesMes,
             totalImporteMes,
             totalHistoricoEntregados,
-            porClinica: resumenClinicas,
+            porLaboratorio: resumenLaboratorios,
           },
     historial: {
       items: sanitizedHistory,
@@ -221,6 +204,6 @@ export async function GET(request) {
       totalPages: Math.max(1, Math.ceil((historyCount || 0) / PAGE_SIZE)),
     },
     auditLogs,
-    clinicasFiltro,
+    laboratoriosFiltro,
   });
 }

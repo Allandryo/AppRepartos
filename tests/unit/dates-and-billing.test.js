@@ -62,17 +62,17 @@ describe('sanitizeEnvioForRole', () => {
     id: 'env-1',
     estado: 'entregado',
     tarifa_aplicada: 14.5,
-    clinica: { id: 'cli-1', nombre: 'Clínica A', tarifa_por_viaje: 14.5 },
+    laboratorio: { id: 'lab-1', nombre: 'Laboratorio A', tarifa_por_protesis: 14.5 },
   };
 
-  it('elimina tarifa_aplicada y tarifa_por_viaje cuando el rol es laboratorio', () => {
-    const sanitized = sanitizeEnvioForRole(sampleEnvio, 'laboratorio');
+  it('elimina tarifa_aplicada y tarifa_por_protesis cuando el rol es clínica', () => {
+    const sanitized = sanitizeEnvioForRole(sampleEnvio, 'clinica');
     expect(sanitized).not.toHaveProperty('tarifa_aplicada');
-    expect(sanitized.clinica).not.toHaveProperty('tarifa_por_viaje');
+    expect(sanitized.laboratorio).not.toHaveProperty('tarifa_por_protesis');
   });
 
-  it('conserva tarifa_aplicada para clinica, repartidor y admin', () => {
-    expect(sanitizeEnvioForRole(sampleEnvio, 'clinica').tarifa_aplicada).toBe(14.5);
+  it('conserva tarifa_aplicada para laboratorio, repartidor y admin', () => {
+    expect(sanitizeEnvioForRole(sampleEnvio, 'laboratorio').tarifa_aplicada).toBe(14.5);
     expect(sanitizeEnvioForRole(sampleEnvio, 'repartidor').tarifa_aplicada).toBe(14.5);
     expect(sanitizeEnvioForRole(sampleEnvio, 'admin').tarifa_aplicada).toBe(14.5);
   });
@@ -136,6 +136,39 @@ describe('API handlers: permisos, carrera 409, tarifa congelada y auditoría', (
     };
   });
 
+  it.each([null, 0, 11, 1.5, '2'])('rechaza la cantidad inválida %s antes de crear un envío', async (cantidad) => {
+    const { POST } = await import('@/app/api/envios/route');
+    mockAuthState.profile.rol = 'admin';
+    const response = await POST(new Request('http://localhost/api/envios', {
+      method: 'POST',
+      body: JSON.stringify({ descripcion_protesis: 'Prueba', cantidad_protesis: cantidad }),
+    }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain('entre 1 y 10');
+  });
+
+  it.each([[undefined, 1], [1, 1], [10, 10]])('guarda la cantidad %s como %s', async (cantidad, esperada) => {
+    const { POST } = await import('@/app/api/envios/route');
+    mockAuthState.profile.rol = 'admin';
+    mockQueries.push(() => ({
+      select: () => ({ in: async () => ({ data: [
+        { id: 'lab', tipo: 'laboratorio', activo: true },
+        { id: 'cli', tipo: 'clinica', activo: true },
+      ] }) }),
+    }));
+    const insert = vi.fn((row) => ({
+      select: () => ({ single: async () => ({ data: { id: 'envio', ...row } }) }),
+    }));
+    mockQueries.push(() => ({ insert }));
+    const response = await POST(new Request('http://localhost/api/envios', {
+      method: 'POST',
+      body: JSON.stringify({ descripcion_protesis: 'Prueba', cantidad_protesis: cantidad,
+        sentido: 'clinica_a_lab', laboratorio_id: 'lab', clinica_id: 'cli' }),
+    }));
+    expect(response.status).toBe(201);
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ cantidad_protesis: esperada }));
+  });
+
   it('devuelve 409 Conflict si otro repartidor ya recogió el envío (carrera listo -> recogido)', async () => {
     const { PATCH } = await import('@/app/api/envios/[id]/route');
 
@@ -150,7 +183,6 @@ describe('API handlers: permisos, carrera 409, tarifa congelada y auditoría', (
               laboratorio_id: 'lab-1',
               clinica_id: 'cli-1',
               sentido: 'lab_a_clinica',
-              clinica: { id: 'cli-1', tarifa_por_viaje: 10 },
             },
             error: null,
           }),

@@ -2,6 +2,19 @@ import { NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 
+function parseTarifa(value) {
+  if (!['string', 'number'].includes(typeof value) || !/^\d+(?:\.\d{1,2})?$/.test(String(value))) return null;
+  const amount = Number(value);
+  return amount <= 9999999.99 ? amount : null;
+}
+
+function invalidTarifa() {
+  return NextResponse.json(
+    { error: 'Introduce la tarifa por prótesis del laboratorio entre 0 y 9.999.999,99 €, con hasta dos decimales.' },
+    { status: 400 }
+  );
+}
+
 export async function GET(request) {
   const { errorResponse } = await requireApiAuth(['admin']);
   if (errorResponse) return errorResponse;
@@ -13,7 +26,7 @@ export async function GET(request) {
   const admin = createAdminClient();
   let query = admin
     .from('entidades')
-    .select('id, nombre, tipo, direccion, telefono, tarifa_por_viaje, activo, created_at')
+    .select('id, nombre, tipo, direccion, telefono, tarifa_por_protesis, activo, created_at')
     .order('activo', { ascending: false })
     .order('nombre', { ascending: true });
 
@@ -64,16 +77,12 @@ export async function POST(request) {
     );
   }
 
-  let tarifaPorViaje = null;
-  if (tipo === 'clinica') {
-    const parsed = Number(body.tarifa_por_viaje);
-    if (body.tarifa_por_viaje === '' || body.tarifa_por_viaje === null || body.tarifa_por_viaje === undefined || Number.isNaN(parsed) || parsed < 0) {
-      return NextResponse.json(
-        { error: 'La tarifa por viaje es obligatoria y debe ser >= 0 para clínicas.' },
-        { status: 400 }
-      );
-    }
-    tarifaPorViaje = Math.round(parsed * 100) / 100;
+  let tarifaPorProtesis = null;
+  if (tipo === 'laboratorio') {
+    tarifaPorProtesis = parseTarifa(body.tarifa_por_protesis);
+    if (tarifaPorProtesis === null) return invalidTarifa();
+  } else if (body.tarifa_por_protesis != null) {
+    return NextResponse.json({ error: 'Las tarifas se asignan a laboratorios.' }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -84,10 +93,10 @@ export async function POST(request) {
       tipo,
       direccion,
       telefono,
-      tarifa_por_viaje: tarifaPorViaje,
+      tarifa_por_protesis: tarifaPorProtesis,
       activo: true,
     })
-    .select('id, nombre, tipo, direccion, telefono, tarifa_por_viaje, activo, created_at')
+    .select('id, nombre, tipo, direccion, telefono, tarifa_por_protesis, activo, created_at')
     .single();
 
   if (error) {
@@ -116,7 +125,7 @@ export async function PATCH(request) {
   const admin = createAdminClient();
   const { data: existing, error: lookupError } = await admin
     .from('entidades')
-    .select('id, nombre, tipo, direccion, telefono, tarifa_por_viaje, activo')
+    .select('id, nombre, tipo, direccion, telefono, tarifa_por_protesis, activo')
     .eq('id', id)
     .maybeSingle();
 
@@ -150,24 +159,13 @@ export async function PATCH(request) {
   if (typeof body.activo === 'boolean') {
     updates.activo = body.activo;
   }
-  if (body.tarifa_por_viaje !== undefined) {
-    if (existing.tipo !== 'clinica') {
-      if (body.tarifa_por_viaje !== null && body.tarifa_por_viaje !== '') {
-        return NextResponse.json(
-          { error: 'Los laboratorios no tienen tarifa por viaje.' },
-          { status: 400 }
-        );
-      }
-    } else {
-      const parsed = Number(body.tarifa_por_viaje);
-      if (body.tarifa_por_viaje === '' || body.tarifa_por_viaje === null || Number.isNaN(parsed) || parsed < 0) {
-        return NextResponse.json(
-          { error: 'La tarifa por viaje debe ser un número >= 0.' },
-          { status: 400 }
-        );
-      }
-      updates.tarifa_por_viaje = Math.round(parsed * 100) / 100;
+  if (body.tarifa_por_protesis !== undefined) {
+    if (existing.tipo !== 'laboratorio') {
+      return NextResponse.json({ error: 'Las tarifas se asignan a laboratorios.' }, { status: 400 });
     }
+    const tarifa = parseTarifa(body.tarifa_por_protesis);
+    if (tarifa === null) return invalidTarifa();
+    updates.tarifa_por_protesis = tarifa;
   }
 
   if (Object.keys(updates).length === 0) {
@@ -178,7 +176,7 @@ export async function PATCH(request) {
     .from('entidades')
     .update(updates)
     .eq('id', id)
-    .select('id, nombre, tipo, direccion, telefono, tarifa_por_viaje, activo, created_at')
+    .select('id, nombre, tipo, direccion, telefono, tarifa_por_protesis, activo, created_at')
     .single();
 
   if (error) {

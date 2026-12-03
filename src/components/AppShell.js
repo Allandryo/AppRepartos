@@ -460,7 +460,7 @@ export default function AppShell({ profile: initialProfile, children, onOnlineCh
     { href: '/', label: 'Cola operativa' },
     {
       href: '/facturacion',
-      label: profile.rol === 'laboratorio' ? 'Historial' : 'Facturación',
+      label: profile.rol === 'clinica' ? 'Historial' : 'Facturación',
     },
   ];
   if (profile.rol === 'admin') {

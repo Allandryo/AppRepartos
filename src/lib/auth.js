@@ -80,17 +80,14 @@ export async function requireApiAuth(allowedRoles = null) {
 }
 
 /**
- * Elimina cualquier campo de tarifa cuando el consumidor es un laboratorio.
+ * Las clínicas reciben el detalle operativo del envío sin los importes del laboratorio.
  */
 export function sanitizeEnvioForRole(envio, rol) {
-  if (!envio || typeof envio !== 'object') return envio;
-  if (rol === 'laboratorio') {
-    const { tarifa_aplicada: _omitted, ...rest } = envio;
-    if (rest.clinica && typeof rest.clinica === 'object') {
-      const { tarifa_por_viaje: _omittedFee, ...clinicaRest } = rest.clinica;
-      rest.clinica = clinicaRest;
-    }
-    return rest;
+  if (!envio || rol !== 'clinica') return envio;
+  const { tarifa_aplicada: _total, ...rest } = envio;
+  if (rest.laboratorio) {
+    const { tarifa_por_protesis: _unitaria, ...laboratorio } = rest.laboratorio;
+    rest.laboratorio = laboratorio;
   }
-  return envio;
+  return rest;
 }

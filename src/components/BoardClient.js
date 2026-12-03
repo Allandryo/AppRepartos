@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { MAX_PROTESIS } from '@/lib/protesis';
 import { formatEuro, formatMadridDateTime } from '@/lib/dates';
 import { playNewOrderChime, unlockAudio } from '@/lib/audio';
 import AppShell from '@/components/AppShell';
@@ -22,6 +23,20 @@ const STATUS_LABELS = {
   entregado: 'Entregado',
   cancelado: 'Cancelado',
 };
+
+function CantidadProtesis({ id, value, onChange }) {
+  return (
+    <div className="field">
+      <label htmlFor={id} className="field-label">Número de prótesis</label>
+      <select id={id} name="cantidad_protesis" className="field-select" value={value}
+        onChange={(e) => onChange(Number(e.target.value))}>
+        {Array.from({ length: MAX_PROTESIS }, (_, index) => index + 1).map((cantidad) => (
+          <option key={cantidad} value={cantidad}>{cantidad}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 function mapsUrl(address) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address || '')}`;
@@ -57,6 +72,7 @@ export default function BoardClient({ profile }) {
   const [formLabId, setFormLabId] = useState('');
   const [formClinicaId, setFormClinicaId] = useState('');
   const [formDescripcion, setFormDescripcion] = useState('');
+  const [formCantidad, setFormCantidad] = useState(1);
   const [formUrgente, setFormUrgente] = useState(false);
   const [formMotivoCancelacion, setFormMotivoCancelacion] = useState('');
   const [formTarifaNueva, setFormTarifaNueva] = useState('');
@@ -65,6 +81,9 @@ export default function BoardClient({ profile }) {
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
 
+  const tarifaLaboratorio = profile.rol === 'admin'
+    ? counterparts.laboratorios.find((lab) => lab.id === formLabId)?.tarifa_por_protesis
+    : counterparts.tarifaPropia;
   const canCreate = ['laboratorio', 'clinica', 'admin'].includes(profile.rol);
   const isCourierOrAdmin = profile.rol === 'repartidor' || profile.rol === 'admin';
 
@@ -93,6 +112,7 @@ export default function BoardClient({ profile }) {
           setCounterparts({
             clinicas: json.counterparts.clinicas || [],
             laboratorios: json.counterparts.laboratorios || [],
+            tarifaPropia: json.counterparts.tarifaPropia,
           });
         }
       } catch {
@@ -234,6 +254,7 @@ export default function BoardClient({ profile }) {
   function openCreateModal() {
     setModalError('');
     setFormDescripcion('');
+    setFormCantidad(1);
     setFormUrgente(false);
     setFormSentido(profile.rol === 'clinica' ? 'clinica_a_lab' : 'lab_a_clinica');
     setFormClinicaId(counterparts.clinicas[0]?.id || '');
@@ -253,6 +274,7 @@ export default function BoardClient({ profile }) {
     try {
       const payload = {
         descripcion_protesis: formDescripcion.trim(),
+        cantidad_protesis: formCantidad,
         es_urgente: formUrgente,
       };
 
@@ -346,6 +368,7 @@ export default function BoardClient({ profile }) {
         body: JSON.stringify({
           action: 'editar',
           descripcion_protesis: formDescripcion.trim(),
+          cantidad_protesis: formCantidad,
           es_urgente: formUrgente,
         }),
       });
@@ -654,17 +677,18 @@ export default function BoardClient({ profile }) {
                   <p className={styles.description}>{envio.descripcion_protesis}</p>
 
                   <div className={styles.metaRow}>
+                    <span>{envio.cantidad_protesis} prótesis</span>
                     <span>
                       {envio.repartidor?.nombre
                         ? `Repartidor: ${envio.repartidor.nombre}`
                         : 'Sin repartidor asignado'}
                     </span>
 
-                    {profile.rol !== 'laboratorio' &&
+                    {profile.rol !== 'clinica' &&
                       envio.tarifa_aplicada !== null &&
                       envio.tarifa_aplicada !== undefined && (
                         <span className={`${styles.feeTag} tabular-nums`}>
-                          Tarifa: {formatEuro(envio.tarifa_aplicada)}
+                          Importe del envío: {formatEuro(envio.tarifa_aplicada)}
                         </span>
                       )}
                   </div>
@@ -736,6 +760,7 @@ export default function BoardClient({ profile }) {
                           onClick={() => {
                             setModalError('');
                             setFormDescripcion(envio.descripcion_protesis);
+                            setFormCantidad(envio.cantidad_protesis);
                             setFormUrgente(Boolean(envio.es_urgente));
                             setEditingEnvio(envio);
                           }}
@@ -836,6 +861,15 @@ export default function BoardClient({ profile }) {
             </div>
           )}
 
+          <CantidadProtesis id="envio-cantidad" value={formCantidad} onChange={setFormCantidad} />
+          {profile.rol !== 'clinica' && tarifaLaboratorio !== undefined && (
+            <p className="field-hint" aria-live="polite">
+              {tarifaLaboratorio === null
+                ? 'El laboratorio tiene pendiente configurar su tarifa por prótesis.'
+                : `Importe previsto: ${formatEuro(tarifaLaboratorio)} × ${formCantidad} = ${formatEuro(Math.round(tarifaLaboratorio * 100) * formCantidad / 100)}`}
+            </p>
+          )}
+
           <div className="field">
             <label htmlFor="envio-desc" className="field-label">
               Descripción de la prótesis / trabajo
@@ -894,6 +928,8 @@ export default function BoardClient({ profile }) {
         onClose={() => setEditingEnvio(null)}
       >
         <form onSubmit={handleEditSubmit} className="field" style={{ gap: '14px' }}>
+          <CantidadProtesis id="edit-cantidad" value={formCantidad} onChange={setFormCantidad} />
+
           <div className="field">
             <label htmlFor="edit-desc" className="field-label">
               Descripción de la prótesis / trabajo
@@ -1001,13 +1037,13 @@ export default function BoardClient({ profile }) {
       <Modal
         open={Boolean(adjustingFeeEnvio)}
         titleId="modal-fee-title"
-        title="Ajustar tarifa del viaje"
+        title="Ajustar importe del envío"
         onClose={() => setAdjustingFeeEnvio(null)}
       >
         <form onSubmit={handleAdjustFeeSubmit} className="field" style={{ gap: '14px' }}>
           <div className="field">
             <label htmlFor="fee-value" className="field-label">
-              Nueva tarifa (EUR)
+              Nuevo importe total del envío (EUR)
             </label>
             <input
               id="fee-value"

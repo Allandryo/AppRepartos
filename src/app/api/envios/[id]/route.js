@@ -1,3 +1,4 @@
+import { cantidadValida } from '@/lib/protesis';
 import { NextResponse } from 'next/server';
 import { requireApiAuth, sanitizeEnvioForRole } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -10,6 +11,7 @@ const BASE_ENVIO_COLUMNS = [
   'created_by',
   'repartidor_id',
   'descripcion_protesis',
+  'cantidad_protesis',
   'estado',
   'es_urgente',
   'motivo_cancelacion',
@@ -63,7 +65,7 @@ export async function PATCH(request, context) {
   const { data: envio, error: lookupError } = await admin
     .from('envios')
     .select(
-      'id, laboratorio_id, clinica_id, sentido, created_by, repartidor_id, descripcion_protesis, estado, es_urgente, tarifa_aplicada, clinica:clinica_id(id, tarifa_por_viaje)'
+      'id, laboratorio_id, clinica_id, sentido, created_by, repartidor_id, descripcion_protesis, estado, es_urgente, tarifa_aplicada'
     )
     .eq('id', id)
     .maybeSingle();
@@ -73,7 +75,7 @@ export async function PATCH(request, context) {
   }
 
   const selectColumns =
-    profile.rol === 'laboratorio'
+    profile.rol === 'clinica'
       ? BASE_ENVIO_COLUMNS.join(', ')
       : [...BASE_ENVIO_COLUMNS, 'tarifa_aplicada'].join(', ');
 
@@ -102,6 +104,12 @@ export async function PATCH(request, context) {
         );
       }
       updates.descripcion_protesis = desc;
+    }
+    if (body.cantidad_protesis !== undefined) {
+      if (!cantidadValida(body.cantidad_protesis)) {
+        return NextResponse.json({ error: 'Selecciona entre 1 y 10 prótesis.' }, { status: 400 });
+      }
+      updates.cantidad_protesis = body.cantidad_protesis;
     }
     if (typeof body.es_urgente === 'boolean') {
       updates.es_urgente = body.es_urgente;
@@ -230,33 +238,12 @@ export async function PATCH(request, context) {
       );
     }
 
-    const tarifaCongelada =
-      envio.tarifa_aplicada !== null && envio.tarifa_aplicada !== undefined
-        ? Number(envio.tarifa_aplicada)
-        : Number(envio.clinica?.tarifa_por_viaje);
-
-    if (Number.isNaN(tarifaCongelada) || tarifaCongelada < 0) {
-      return NextResponse.json(
-        { error: 'La clínica no tiene una tarifa por viaje válida configurada.' },
-        { status: 400 }
-      );
-    }
-
-    let query = admin
-      .from('envios')
-      .update({
-        estado: 'entregado',
-        delivered_at: new Date().toISOString(),
-        tarifa_aplicada: Math.round(tarifaCongelada * 100) / 100,
+    const { data: updated, error: deliverErr } = await admin
+      .rpc('entregar_envio', {
+        p_envio_id: id,
+        p_repartidor_id: profile.rol === 'repartidor' ? profile.id : null,
       })
-      .eq('id', id)
-      .eq('estado', 'recogido');
-
-    if (profile.rol === 'repartidor') {
-      query = query.eq('repartidor_id', profile.id);
-    }
-
-    const { data: updated, error: deliverErr } = await query.select(selectColumns);
+      .select(selectColumns);
 
     if (deliverErr) {
       return NextResponse.json({ error: deliverErr.message }, { status: 400 });

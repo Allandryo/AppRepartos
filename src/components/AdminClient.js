@@ -106,8 +106,8 @@ export default function AdminClient({ profile }) {
     setEntDireccion(ent.direccion);
     setEntTelefono(ent.telefono);
     setEntTarifa(
-      ent.tarifa_por_viaje !== null && ent.tarifa_por_viaje !== undefined
-        ? String(ent.tarifa_por_viaje)
+      ent.tarifa_por_protesis !== null && ent.tarifa_por_protesis !== undefined
+        ? String(ent.tarifa_por_protesis)
         : ''
     );
     setEntidadModalOpen(true);
@@ -129,8 +129,8 @@ export default function AdminClient({ profile }) {
       } else {
         payload.id = editingEntidad.id;
       }
-      if (entTipo === 'clinica') {
-        payload.tarifa_por_viaje = entTarifa;
+      if (entTipo === 'laboratorio') {
+        payload.tarifa_por_protesis = entTarifa;
       }
 
       const res = await fetch('/api/admin/entidades', {
@@ -274,7 +274,7 @@ export default function AdminClient({ profile }) {
           <div>
             <h1>Administración</h1>
             <p className={styles.subtitle}>
-              Gestión de clínicas, tarifas por viaje, laboratorios y usuarios del sistema.
+              Gestión de clínicas, laboratorios, tarifas por prótesis y usuarios del sistema.
             </p>
           </div>
 
@@ -332,7 +332,7 @@ export default function AdminClient({ profile }) {
                   <th>Tipo</th>
                   <th>Dirección</th>
                   <th>Teléfono</th>
-                  <th>Tarifa</th>
+                  <th>Tarifa por prótesis</th>
                   <th>Estado</th>
                   <th>Acciones</th>
                 </tr>
@@ -355,8 +355,8 @@ export default function AdminClient({ profile }) {
                       <td data-label="Teléfono" className="tabular-nums">
                         {ent.telefono}
                       </td>
-                      <td data-label="Tarifa" className="tabular-nums">
-                        {ent.tipo === 'clinica' ? formatEuro(ent.tarifa_por_viaje) : '—'}
+                      <td data-label="Tarifa por prótesis" className="tabular-nums">
+                        {ent.tipo === 'laboratorio' ? (ent.tarifa_por_protesis == null ? 'Pendiente' : formatEuro(ent.tarifa_por_protesis)) : '—'}
                       </td>
                       <td data-label="Estado">
                         <span
@@ -375,7 +375,7 @@ export default function AdminClient({ profile }) {
                             disabled={!isOnline}
                             onClick={() => openEditEntidad(ent)}
                           >
-                            Editar
+                            {ent.tipo === 'laboratorio' ? 'Editar datos y tarifa' : 'Editar'}
                           </button>
                           <button
                             type="button"
@@ -549,16 +549,17 @@ export default function AdminClient({ profile }) {
             />
           </div>
 
-          {entTipo === 'clinica' && (
+          {entTipo === 'laboratorio' && (
             <div className="field">
               <label htmlFor="ent-tarifa" className="field-label">
-                Tarifa por viaje (EUR)
+                Tarifa por prótesis (EUR)
               </label>
               <input
                 id="ent-tarifa"
-                name="tarifa_por_viaje"
+                name="tarifa_por_protesis"
                 type="number"
                 step="0.01"
+                max="9999999.99"
                 min="0"
                 required
                 inputMode="decimal"
